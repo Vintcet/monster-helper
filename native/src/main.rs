@@ -118,6 +118,7 @@ struct MonsterHelper {
     selected_role_key: Option<String>,
     role_filter: RoleFilter,
     role_sort: RoleSort,
+    role_search: String,
 }
 
 struct ApiResult {
@@ -134,6 +135,22 @@ impl MonsterHelper {
         if page != Page::Role {
             self.api_result = None;
         }
+        cx.notify();
+    }
+
+    fn load_role_search_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            self.status = "剪贴板里没有搜索词。".into();
+            cx.notify();
+            return;
+        };
+        self.role_search = text.trim().to_owned();
+        self.status = format!("角色搜索：{}", self.role_search).into();
+        cx.notify();
+    }
+
+    fn clear_role_search(&mut self, cx: &mut Context<Self>) {
+        self.role_search.clear();
         cx.notify();
     }
 
@@ -591,6 +608,21 @@ fn snapshot_key(snapshot: &FengyingSnapshot) -> String {
     }
 }
 
+fn role_matches_search(snapshot: &FengyingSnapshot, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    [
+        &snapshot.name,
+        &snapshot.server,
+        &snapshot.account,
+        &snapshot.region,
+    ]
+    .iter()
+    .any(|value| value.to_lowercase().contains(&query))
+}
+
 fn displayed_energy(
     snapshot: &FengyingSnapshot,
     calculated: Option<&SpiritEnduranceResult>,
@@ -766,7 +798,10 @@ impl Render for MonsterHelper {
             .snapshots
             .iter()
             .enumerate()
-            .filter(|(_, snapshot)| self.role_filter.matches(snapshot))
+            .filter(|(_, snapshot)| {
+                self.role_filter.matches(snapshot)
+                    && role_matches_search(snapshot, &self.role_search)
+            })
             .collect::<Vec<_>>();
         match self.role_sort {
             RoleSort::Default => {}
@@ -1089,6 +1124,45 @@ impl Render for MonsterHelper {
                                         cx.notify();
                                     })),
                             )
+                            .child(
+                                div()
+                                    .id("role-search-clipboard")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0xf3f4f6))
+                                    .text_color(rgb(0x5f6877))
+                                    .cursor_pointer()
+                                    .child(if self.role_search.is_empty() {
+                                        "搜索：从剪贴板".to_owned()
+                                    } else {
+                                        format!(
+                                            "搜索：{}",
+                                            self.role_search.chars().take(12).collect::<String>()
+                                        )
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.load_role_search_from_clipboard(cx)
+                                    })),
+                            )
+                            .when(!self.role_search.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .id("role-search-clear")
+                                        .px_3()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(0xf3f4f6))
+                                        .text_color(rgb(0x5f6877))
+                                        .cursor_pointer()
+                                        .child("清除搜索")
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.clear_role_search(cx)
+                                            }),
+                                        ),
+                                )
+                            })
                             .child(
                                 div()
                                     .px_3()
@@ -2143,6 +2217,7 @@ fn main() {
             selected_role_key: None,
             role_filter: RoleFilter::All,
             role_sort: RoleSort::Default,
+            role_search: String::new(),
         };
         let bounds = Bounds::centered(None, size(px(900.0), px(640.0)), cx);
         cx.open_window(
