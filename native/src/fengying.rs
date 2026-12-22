@@ -1,5 +1,6 @@
 use encoding_rs::GB18030;
 use rusqlite::{Connection, OpenFlags};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -19,8 +20,12 @@ const DB_SUFFIXES: &[&str] = &[
     DB_NAME,
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FengyingSnapshot {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub account: String,
     pub guid: String,
     pub name: String,
     pub region: String,
@@ -31,6 +36,45 @@ pub struct FengyingSnapshot {
     pub endurance: i64,
     pub time: i64,
     pub levels: BTreeMap<i64, i64>,
+    #[serde(default)]
+    pub api_role_id: String,
+    #[serde(default)]
+    pub api_global_id: String,
+    #[serde(default)]
+    pub api_update_time: i64,
+    #[serde(default)]
+    pub api_skill_count: i64,
+    #[serde(default)]
+    pub api_spirit: i64,
+    #[serde(default)]
+    pub api_endurance: i64,
+    #[serde(default)]
+    pub remark: String,
+    #[serde(default)]
+    pub cd: bool,
+    #[serde(default)]
+    pub cd_remark: String,
+    #[serde(default = "default_teach_count")]
+    pub teach_count: i64,
+    #[serde(default)]
+    pub taught_count: i64,
+    #[serde(default)]
+    pub school_id: String,
+    #[serde(default)]
+    pub can_treat: bool,
+    #[serde(default)]
+    pub inventory: Vec<SnapshotSkill>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotSkill {
+    pub id: i64,
+    #[serde(default)]
+    pub level: i64,
+}
+
+fn default_teach_count() -> i64 {
+    20
 }
 
 #[derive(Debug, Clone)]
@@ -159,6 +203,12 @@ fn normalize_snapshot(guid: &str, table: &HashMap<String, LuaValue>) -> Fengying
         })
         .unwrap_or_default();
     FengyingSnapshot {
+        id: String::new(),
+        account: table
+            .get("region")
+            .and_then(LuaValue::as_string)
+            .unwrap_or_default()
+            .to_string(),
         guid: table
             .get("guid")
             .and_then(LuaValue::as_string)
@@ -200,7 +250,32 @@ fn normalize_snapshot(guid: &str, table: &HashMap<String, LuaValue>) -> Fengying
             .and_then(LuaValue::as_i64)
             .unwrap_or_default(),
         levels,
+        api_role_id: String::new(),
+        api_global_id: String::new(),
+        api_update_time: 0,
+        api_skill_count: 0,
+        api_spirit: 0,
+        api_endurance: 0,
+        remark: String::new(),
+        cd: false,
+        cd_remark: String::new(),
+        teach_count: 20,
+        taught_count: 0,
+        school_id: table
+            .get("force")
+            .and_then(LuaValue::as_i64)
+            .map(|force| force.to_string())
+            .unwrap_or_default(),
+        can_treat: table
+            .get("force")
+            .and_then(LuaValue::as_i64)
+            .is_some_and(default_can_treat),
+        inventory: Vec::new(),
     }
+}
+
+fn default_can_treat(school_id: i64) -> bool {
+    matches!(school_id, 2 | 4 | 9 | 19 | 24)
 }
 
 fn read_lua_value(bytes: &[u8], offset: usize) -> Result<(LuaValue, usize), String> {
@@ -306,5 +381,21 @@ impl LuaValue {
             Self::Bool(value) => value.to_string(),
             Self::Table(_) => String::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifies_healer_schools_for_planner() {
+        assert!(default_can_treat(2));
+        assert!(default_can_treat(4));
+        assert!(default_can_treat(9));
+        assert!(default_can_treat(19));
+        assert!(default_can_treat(24));
+        assert!(!default_can_treat(1));
+        assert!(!default_can_treat(20));
     }
 }

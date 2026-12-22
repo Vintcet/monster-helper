@@ -8,6 +8,7 @@ const SKILLS_URL: &str = "https://node.jx3box.com/monster/skills";
 #[derive(Debug, Clone)]
 pub struct SkillDefinition {
     pub id: i64,
+    pub input_id: i64,
     pub name: String,
     pub boss_alias: String,
     pub gender: i64,
@@ -57,6 +58,8 @@ struct SkillsData {
 
 #[derive(Debug, Deserialize)]
 struct RawSkill {
+    #[serde(rename = "dwInSkillID", default)]
+    input_id: i64,
     #[serde(rename = "dwOutSkillID")]
     output_id: i64,
     #[serde(rename = "szSkillName")]
@@ -111,6 +114,12 @@ impl SkillCatalog {
         }
     }
 
+    pub fn get_by_id(&self, id: i64) -> Option<&SkillDefinition> {
+        self.definitions
+            .iter()
+            .find(|definition| definition.id == id || definition.input_id == id)
+    }
+
     fn from_raw(raw_skills: Vec<RawSkill>) -> Self {
         let definitions = raw_skills
             .into_iter()
@@ -119,6 +128,7 @@ impl SkillCatalog {
             })
             .map(|skill| SkillDefinition {
                 id: skill.output_id,
+                input_id: skill.input_id,
                 name: skill.name.trim().to_owned(),
                 boss_alias: skill.boss_alias.trim().to_owned(),
                 gender: skill.gender,
@@ -197,6 +207,7 @@ mod tests {
     fn catalog() -> SkillCatalog {
         SkillCatalog::from_raw(vec![
             RawSkill {
+                input_id: 30534,
                 output_id: 30535,
                 name: "空穴来风".to_owned(),
                 boss_alias: "冯度".to_owned(),
@@ -204,6 +215,7 @@ mod tests {
                 deprecated: 0,
             },
             RawSkill {
+                input_id: 30598,
                 output_id: 30599,
                 name: "一刀柄锤".to_owned(),
                 boss_alias: "上衫勇刀".to_owned(),
@@ -211,6 +223,7 @@ mod tests {
                 deprecated: 0,
             },
             RawSkill {
+                input_id: 99998,
                 output_id: 99999,
                 name: "已废弃".to_owned(),
                 boss_alias: "".to_owned(),

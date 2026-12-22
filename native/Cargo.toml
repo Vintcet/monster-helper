@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 encoding_rs = "0.8"
 gpui = "=0.2.2"
+lz-str = "0.2.1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

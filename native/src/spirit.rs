@@ -1,30 +1,42 @@
 use crate::skills::SkillCatalog;
 use std::collections::BTreeMap;
 
-const BASE_SPIRIT_ENDURANCE: i64 = 1_000;
+const BASE_SPIRIT_ENDURANCE: i64 = 10_000;
 const MAX_SKILL_LEVEL: i64 = 13;
 const LEVEL_SPIRIT_ENDURANCE_COEF: [i64; 14] = [
     0, 80, 80, 80, 80, 80, 160, 240, 400, 600, 900, 1_800, 1_900, 3_600,
 ];
 const SAME_LEVEL_THRESHOLDS: [usize; 3] = [3, 10, 20];
-const SAME_LEVEL_BONUS: [i64; 3] = [230, 460, 930];
+const SAME_LEVEL_BONUS: [i64; 3] = [7_200, 0, 0];
+const TEACH_SPIRIT_ENDURANCE_REQUIRE: [Option<i64>; 8] = [
+    None,
+    Some(15_000),
+    Some(22_000),
+    Some(33_000),
+    Some(45_000),
+    Some(80_000),
+    Some(110_000),
+    Some(180_000),
+];
 
 const NO_SPIRIT_ENDURANCE_SKILLS: &[i64] = &[33602, 33601, 35136, 35137, 30619, 39307];
 const NO_THREE_LEVEL_SKILLS: &[i64] = &[39292, 39293, 39294, 39295, 39296, 39297, 39298];
 
 #[derive(Debug, Clone, Copy)]
 struct BossRule {
+    name: &'static str,
     skill_alias: &'static str,
-    female_coef: (f64, f64),
-    male_coef: (f64, f64),
+    female_coef: Option<(f64, f64)>,
+    male_coef: Option<(f64, f64)>,
 }
 
 macro_rules! rule {
     ($name:literal, $alias:literal, $spirit:literal, $endurance:literal) => {
         BossRule {
+            name: $name,
             skill_alias: $alias,
-            female_coef: ($spirit, $endurance),
-            male_coef: ($spirit, $endurance),
+            female_coef: Some(($spirit, $endurance)),
+            male_coef: Some(($spirit, $endurance)),
         }
     };
 }
@@ -32,9 +44,21 @@ macro_rules! rule {
 macro_rules! gender_rule {
     ($name:literal, $alias:literal, $female_spirit:literal, $female_endurance:literal, $male_spirit:literal, $male_endurance:literal) => {
         BossRule {
+            name: $name,
             skill_alias: $alias,
-            female_coef: ($female_spirit, $female_endurance),
-            male_coef: ($male_spirit, $male_endurance),
+            female_coef: Some(($female_spirit, $female_endurance)),
+            male_coef: Some(($male_spirit, $male_endurance)),
+        }
+    };
+}
+
+macro_rules! no_coef_rule {
+    ($name:literal, $alias:literal) => {
+        BossRule {
+            name: $name,
+            skill_alias: $alias,
+            female_coef: None,
+            male_coef: None,
         }
     };
 }
@@ -73,17 +97,30 @@ const BOSS_RULES: &[BossRule] = &[
     rule!("韦柔丝（困境）", "韦柔丝·困境", 0.2, 0.8),
     rule!("肖红", "肖红", 0.8, 0.2),
     rule!("罗伊客", "罗伊客", 0.4, 0.6),
-    rule!("哈桑", "哈桑", 0.3, 0.7),
-    rule!("雨卓承", "雨卓承", 0.6, 0.4),
-    rule!("雨卓承·隐居", "雨卓承·隐居", 0.6, 0.4),
+    no_coef_rule!("哈桑", "哈桑"),
+    no_coef_rule!("雨卓承", "雨卓承"),
+    no_coef_rule!("雨卓承·隐居", "雨卓承·隐居"),
 ];
 
 #[derive(Debug, Clone, Copy, Default)]
+pub struct BossProgress {
+    pub spirit: i64,
+    pub endurance: i64,
+    pub collect_level: i64,
+    pub collect_count: usize,
+    pub collect_total: usize,
+    pub teach_level: usize,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct SpiritEnduranceResult {
     pub spirit: i64,
     pub endurance: i64,
     pub same_level_spirit_endurance: i64,
     pub boss_count: usize,
+    #[allow(dead_code)] // Transfer data will be consumed when the statistics view is ported.
+    pub teach: [usize; (MAX_SKILL_LEVEL + 1) as usize],
+    pub bosses: Vec<(String, BossProgress)>,
 }
 
 pub fn calculate(
@@ -97,24 +134,32 @@ pub fn calculate(
 
     for definition in catalog.definitions() {
         let level = levels.get(&definition.id).copied().unwrap_or_default();
-        if level <= 0 || level > MAX_SKILL_LEVEL || NO_THREE_LEVEL_SKILLS.contains(&definition.id) {
+        if !(1..=MAX_SKILL_LEVEL).contains(&level) || NO_THREE_LEVEL_SKILLS.contains(&definition.id)
+        {
             continue;
         }
         skill_level_count[level as usize] += 1;
     }
-    for level in 1..=MAX_SKILL_LEVEL as usize {
-        let count: usize = skill_level_count[level..].iter().sum();
-        for (index, threshold) in SAME_LEVEL_THRESHOLDS.iter().enumerate() {
-            if count >= *threshold {
-                spirit += SAME_LEVEL_BONUS[index];
-                endurance += SAME_LEVEL_BONUS[index];
-            }
+    let max_same_level_count = skill_level_count.iter().copied().max().unwrap_or_default();
+    for (index, threshold) in SAME_LEVEL_THRESHOLDS.iter().enumerate() {
+        if max_same_level_count >= *threshold {
+            spirit += SAME_LEVEL_BONUS[index];
+            endurance += SAME_LEVEL_BONUS[index];
         }
     }
     let same_level_spirit_endurance = spirit;
     let mut boss_count = 0;
+    let mut teach = [0; (MAX_SKILL_LEVEL + 1) as usize];
+    let mut bosses = Vec::new();
 
     for boss in BOSS_RULES {
+        let Some((spirit_coef, endurance_coef)) = (if sex == 2 {
+            boss.female_coef
+        } else {
+            boss.male_coef
+        }) else {
+            continue;
+        };
         let boss_skills = catalog
             .definitions()
             .iter()
@@ -125,19 +170,16 @@ pub fn calculate(
                     .any(|alias| alias == boss.skill_alias)
                     && !NO_SPIRIT_ENDURANCE_SKILLS.contains(&skill.id)
                     && !NO_THREE_LEVEL_SKILLS.contains(&skill.id)
-                    && (skill.gender == 0 || skill.gender == sex)
+                    && skill_gender_matches(skill.gender, sex)
             })
             .collect::<Vec<_>>();
         if boss_skills.is_empty() {
             continue;
         }
-        let (spirit_coef, endurance_coef) = if sex == 2 {
-            boss.female_coef
-        } else {
-            boss.male_coef
-        };
         let mut boss_spirit = 0.0;
         let mut boss_endurance = 0.0;
+        let mut collect_level = 0;
+        let mut highest_teach_level = 0;
         for (level, level_coef) in LEVEL_SPIRIT_ENDURANCE_COEF.iter().enumerate() {
             if boss_skills
                 .iter()
@@ -145,20 +187,76 @@ pub fn calculate(
             {
                 boss_spirit += *level_coef as f64 * spirit_coef;
                 boss_endurance += *level_coef as f64 * endurance_coef;
+                collect_level = level as i64;
+                if level > 3 {
+                    highest_teach_level = level - 2;
+                }
             } else {
                 break;
             }
         }
         spirit += boss_spirit.round() as i64;
         endurance += boss_endurance.round() as i64;
+        if collect_level > 3 {
+            teach[highest_teach_level] += 1;
+        }
+        let next_collect_level = collect_level + 1;
+        let collect_count = if next_collect_level > MAX_SKILL_LEVEL {
+            boss_skills.len()
+        } else {
+            boss_skills
+                .iter()
+                .filter(|skill| {
+                    levels.get(&skill.id).copied().unwrap_or_default() >= next_collect_level
+                })
+                .count()
+        };
+        bosses.push((
+            boss.name.to_owned(),
+            BossProgress {
+                spirit: boss_spirit.round() as i64,
+                endurance: boss_endurance.round() as i64,
+                collect_level: next_collect_level,
+                collect_count,
+                collect_total: boss_skills.len(),
+                teach_level: highest_teach_level,
+            },
+        ));
         boss_count += 1;
     }
+
+    apply_teach_thresholds(&mut teach, spirit.max(endurance));
 
     SpiritEnduranceResult {
         spirit,
         endurance,
         same_level_spirit_endurance,
         boss_count,
+        teach,
+        bosses,
+    }
+}
+
+fn skill_gender_matches(skill_gender: i64, role_sex: i64) -> bool {
+    if skill_gender == 0 {
+        return true;
+    }
+    let role_gender = match role_sex {
+        2 => 2, // 枫影快照：2 为女性
+        3 => 1, // 兼容 2/3 性别编码：3 为男性；技能目录使用 1/2
+        _ => 1, // 1 以及未知值按男性处理，与原项目一致
+    };
+    skill_gender == role_gender
+}
+
+fn apply_teach_thresholds(teach: &mut [usize], effective_value: i64) {
+    for (level, requirement) in TEACH_SPIRIT_ENDURANCE_REQUIRE.iter().enumerate() {
+        let Some(requirement) = requirement else {
+            continue;
+        };
+        if effective_value < *requirement && level > 0 && level < teach.len() {
+            teach[level - 1] += std::mem::take(&mut teach[level]);
+        }
     }
 }
 
@@ -168,22 +266,25 @@ mod tests {
     use crate::skills::{SkillCatalog, SkillDefinition};
 
     #[test]
-    fn calculates_base_and_same_level_bonus() {
+    fn uses_original_base_and_same_level_bonus() {
         let catalog = SkillCatalog::from_definitions(vec![
             SkillDefinition {
                 id: 1,
+                input_id: 1,
                 name: "一".to_owned(),
                 boss_alias: "".to_owned(),
                 gender: 0,
             },
             SkillDefinition {
                 id: 2,
+                input_id: 2,
                 name: "二".to_owned(),
                 boss_alias: "".to_owned(),
                 gender: 0,
             },
             SkillDefinition {
                 id: 3,
+                input_id: 3,
                 name: "三".to_owned(),
                 boss_alias: "".to_owned(),
                 gender: 0,
@@ -191,8 +292,84 @@ mod tests {
         ]);
         let levels = BTreeMap::from([(1, 1), (2, 1), (3, 1)]);
         let result = calculate(&levels, 1, &catalog);
-        assert_eq!(result.same_level_spirit_endurance, 1_230);
-        assert_eq!(result.spirit, 1_230);
-        assert_eq!(result.endurance, 1_230);
+        assert_eq!(result.same_level_spirit_endurance, 17_200);
+        assert_eq!(result.spirit, 17_200);
+        assert_eq!(result.endurance, 17_200);
+    }
+
+    #[test]
+    fn same_level_bonus_requires_three_skills_at_one_level() {
+        let catalog = SkillCatalog::from_definitions(vec![
+            SkillDefinition {
+                id: 1,
+                input_id: 1,
+                name: "一".to_owned(),
+                boss_alias: "".to_owned(),
+                gender: 0,
+            },
+            SkillDefinition {
+                id: 2,
+                input_id: 2,
+                name: "二".to_owned(),
+                boss_alias: "".to_owned(),
+                gender: 0,
+            },
+            SkillDefinition {
+                id: 3,
+                input_id: 3,
+                name: "三".to_owned(),
+                boss_alias: "".to_owned(),
+                gender: 0,
+            },
+        ]);
+        let levels = BTreeMap::from([(1, 1), (2, 2), (3, 3)]);
+        let result = calculate(&levels, 1, &catalog);
+        assert_eq!(result.same_level_spirit_endurance, 10_000);
+    }
+
+    #[test]
+    fn maps_sex_three_to_male_skill_gender() {
+        assert!(skill_gender_matches(1, 3));
+        assert!(!skill_gender_matches(2, 3));
+        assert!(skill_gender_matches(2, 2));
+    }
+
+    #[test]
+    fn downgrades_unavailable_teach_levels() {
+        let mut teach = [0; 14];
+        teach[7] = 1;
+        apply_teach_thresholds(&mut teach, 110_000);
+        assert_eq!(teach[7], 0);
+        assert_eq!(teach[6], 1);
+    }
+
+    #[test]
+    fn boss_progress_counts_skills_for_the_next_rank() {
+        let catalog = SkillCatalog::from_definitions(vec![
+            SkillDefinition {
+                id: 1,
+                input_id: 1,
+                name: "一".to_owned(),
+                boss_alias: "卫栖梧".to_owned(),
+                gender: 0,
+            },
+            SkillDefinition {
+                id: 2,
+                input_id: 2,
+                name: "二".to_owned(),
+                boss_alias: "卫栖梧".to_owned(),
+                gender: 0,
+            },
+        ]);
+        let result = calculate(&BTreeMap::from([(1, 5), (2, 3)]), 1, &catalog);
+        let progress = result
+            .bosses
+            .iter()
+            .find(|(name, _)| name == "卫栖梧")
+            .map(|(_, progress)| progress)
+            .unwrap();
+        assert_eq!(progress.collect_level, 4);
+        assert_eq!(progress.collect_count, 1);
+        assert_eq!(progress.collect_total, 2);
     }
 }
