@@ -43,6 +43,39 @@ impl Page {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoleFilter {
+    All,
+    Pending,
+    Done,
+}
+
+impl RoleFilter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Pending => "未完成",
+            Self::Done => "已完成",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::All => Self::Pending,
+            Self::Pending => Self::Done,
+            Self::Done => Self::All,
+        }
+    }
+
+    fn matches(self, snapshot: &FengyingSnapshot) -> bool {
+        match self {
+            Self::All => true,
+            Self::Pending => !snapshot.cd,
+            Self::Done => snapshot.cd,
+        }
+    }
+}
+
 struct MonsterHelper {
     active_page: Page,
     game_dirs: Vec<PathBuf>,
@@ -58,6 +91,7 @@ struct MonsterHelper {
     map_busy: bool,
     api_result: Option<ApiResult>,
     selected_role_key: Option<String>,
+    role_filter: RoleFilter,
 }
 
 struct ApiResult {
@@ -704,6 +738,9 @@ impl Render for MonsterHelper {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut grouped = BTreeMap::<String, Vec<(usize, &FengyingSnapshot)>>::new();
         for (index, snapshot) in self.snapshots.iter().enumerate() {
+            if !self.role_filter.matches(snapshot) {
+                continue;
+            }
             grouped
                 .entry(if !snapshot.account.is_empty() {
                     snapshot.account.clone()
@@ -980,6 +1017,21 @@ impl Render for MonsterHelper {
                         div()
                             .flex()
                             .gap_2()
+                            .child(
+                                div()
+                                    .id("role-filter")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0xf3f4f6))
+                                    .text_color(rgb(0x5f6877))
+                                    .cursor_pointer()
+                                    .child(format!("筛选：{}", self.role_filter.label()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.role_filter = this.role_filter.next();
+                                        cx.notify();
+                                    })),
+                            )
                             .child(
                                 div()
                                     .px_3()
@@ -2032,6 +2084,7 @@ fn main() {
             map_busy: false,
             api_result: None,
             selected_role_key: None,
+            role_filter: RoleFilter::All,
         };
         let bounds = Bounds::centered(None, size(px(900.0), px(640.0)), cx);
         cx.open_window(
