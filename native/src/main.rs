@@ -15,7 +15,33 @@ use std::path::PathBuf;
 
 const JX3API_CREDENTIAL_KEY: &str = "https://www.jx3api.com/monster-helper";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Home,
+    Stat,
+    Boss,
+    Map,
+    Planning,
+    Role,
+    Setting,
+}
+
+impl Page {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Home => "首页",
+            Self::Stat => "统计",
+            Self::Boss => "首领",
+            Self::Map => "地图",
+            Self::Planning => "规划",
+            Self::Role => "角色",
+            Self::Setting => "设置",
+        }
+    }
+}
+
 struct MonsterHelper {
+    active_page: Page,
     game_dirs: Vec<PathBuf>,
     snapshots: Vec<FengyingSnapshot>,
     status: SharedString,
@@ -36,6 +62,14 @@ struct ApiResult {
 }
 
 impl MonsterHelper {
+    fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.active_page = page;
+        if page != Page::Role {
+            self.api_result = None;
+        }
+        cx.notify();
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.game_dirs = detect_game_dirs();
         let (snapshots, errors) = load_snapshots(&self.game_dirs);
@@ -300,119 +334,297 @@ fn status_text(directories: usize, snapshots: usize, errors: &[String]) -> Share
 
 impl Render for MonsterHelper {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let directories = self
-            .game_dirs
-            .iter()
-            .map(|path| {
+        let mut grouped = BTreeMap::<String, Vec<(usize, &FengyingSnapshot)>>::new();
+        for (index, snapshot) in self.snapshots.iter().enumerate() {
+            grouped
+                .entry(if snapshot.region.is_empty() {
+                    "未分组账号".to_owned()
+                } else {
+                    snapshot.region.clone()
+                })
+                .or_default()
+                .push((index, snapshot));
+        }
+
+        let account_cards = grouped
+            .into_iter()
+            .map(|(account, roles)| {
+                let role_rows = roles
+                    .into_iter()
+                    .map(|(index, snapshot)| {
+                        let badge_color = if snapshot.sex == 2 {
+                            0xe4b7d4
+                        } else {
+                            0xb9cbee
+                        };
+                        div()
+                            .id(("role-card", index))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .p_3()
+                            .rounded_md()
+                            .bg(rgb(0xf8fafc))
+                            .border_1()
+                            .border_color(rgb(0xe9edf3))
+                            .child(
+                                div()
+                                    .w(px(36.0))
+                                    .h(px(36.0))
+                                    .rounded_full()
+                                    .bg(rgb(badge_color))
+                                    .text_color(rgb(0x4a5568))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(if snapshot.sex == 2 { "女" } else { "男" }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .child(snapshot.name.clone()),
+                                    )
+                                    .child(div().text_sm().text_color(rgb(0x7b8494)).child(
+                                        format!(
+                                            "{} · 精神 {} · 耐力 {} · 势力 {}",
+                                            snapshot.server,
+                                            snapshot.spirit,
+                                            snapshot.endurance,
+                                            snapshot.force
+                                        ),
+                                    )),
+                            )
+                            .child(div().text_sm().text_color(rgb(0x8a93a3)).child(format!(
+                                "{} 技能 · {}",
+                                snapshot.levels.len(),
+                                snapshot.guid
+                            )))
+                            .child(
+                                div()
+                                    .id(("query-api", index))
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0xe9efff))
+                                    .text_color(rgb(0x2449ad))
+                                    .cursor_pointer()
+                                    .child(if self.api_busy { "查询中" } else { "查询" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.query_api_role(index, cx)
+                                    })),
+                            )
+                    })
+                    .collect::<Vec<_>>();
+
                 div()
-                    .text_sm()
-                    .text_color(rgb(0x5f6368))
-                    .child(path.to_string_lossy().to_string())
-            })
-            .collect::<Vec<_>>();
-        let snapshot_rows = self
-            .snapshots
-            .iter()
-            .enumerate()
-            .map(|(index, snapshot)| {
-                div()
-                    .id(("snapshot", index))
+                    .w(px(330.0))
+                    .flex_shrink_0()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(rgb(0xffffff))
+                    .border_1()
+                    .border_color(rgb(0xe3e7ee))
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_3()
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(snapshot.name.clone()),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(account))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(0x9aa2b1))
+                                    .child(format!("{} 个角色", role_rows.len())),
+                            ),
+                    )
+                    .children(role_rows)
+            })
+            .collect::<Vec<_>>();
+
+        let sidebar_item = |label: &'static str, icon: &'static str, page: Page| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .py_3()
+                .rounded_md()
+                .when(self.active_page == page, |this| {
+                    this.bg(rgb(0xe9efff)).text_color(rgb(0x2449ad))
+                })
+                .when(self.active_page != page, |this| {
+                    this.text_color(rgb(0x667085))
+                })
+                .child(
+                    div()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .child(icon),
+                )
+                .child(label)
+                .id(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_page(page, cx)))
+        };
+
+        let sidebar = div()
+            .w(px(232.0))
+            .flex_shrink_0()
+            .bg(rgb(0xffffff))
+            .border_1()
+            .border_color(rgb(0xe8ebf0))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .child(
+                div()
+                    .px_2()
+                    .py_3()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_lg()
+                    .child("百战小助手"),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .text_sm()
+                    .text_color(rgb(0x9aa2b1))
+                    .child("Monster Helper"),
+            )
+            .child(div().flex().flex_col().gap_1().mt_3().children(vec![
+                sidebar_item("首页", "⌂", Page::Home),
+                sidebar_item("统计", "▦", Page::Stat),
+                sidebar_item("首领", "◈", Page::Boss),
+                sidebar_item("地图", "⌖", Page::Map),
+                sidebar_item("规划", "➜", Page::Planning),
+                sidebar_item("角色", "♙", Page::Role),
+                sidebar_item("设置", "⚙", Page::Setting),
+            ]))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_end()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(rgb(0xa0a8b5))
+                    .child("纯 Rust · GPUI"),
+            );
+
+        let mut content = div()
+            .id("content")
+            .flex_1()
+            .overflow_y_scroll()
+            .bg(rgb(0xf5f6f8))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_7()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .child("角色"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(0x7b8494))
+                                    .child("管理枫影快照，并核对 JX3API 的角色数据"),
+                            ),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap_3()
-                            .child(format!("{} / {}", snapshot.region, snapshot.server))
-                            .child(format!(
-                                "势力 {} · {}号",
-                                snapshot.force,
-                                if snapshot.sex == 2 { "女" } else { "男" }
-                            ))
-                            .child(format!("精神 {}", snapshot.spirit))
-                            .child(format!("耐力 {}", snapshot.endurance))
-                            .child(format!(
-                                "技能 {} · 本地 GUID {}",
-                                snapshot.levels.len(),
-                                snapshot.guid
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id(("query-api", index))
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0xe9efff))
-                            .text_color(rgb(0x2449ad))
-                            .child(if self.api_busy {
-                                "查询中……"
-                            } else {
-                                "查询 JX3API"
-                            })
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.query_api_role(index, cx)),
+                            .gap_2()
+                            .child(
+                                div()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0xffffff))
+                                    .border_1()
+                                    .border_color(rgb(0xe3e7ee))
+                                    .text_color(rgb(0x7b8494))
+                                    .child("搜索角色"),
+                            )
+                            .child(
+                                div()
+                                    .id("refresh")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0x3761e8))
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .child("重新扫描")
+                                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                             ),
-                    )
-            })
-            .collect::<Vec<_>>();
-
-        let mut root = div()
-            .id("main-content")
-            .overflow_y_scroll()
-            .size_full()
-            .bg(rgb(0xf7f8fa))
-            .text_color(rgb(0x202124))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .p_6()
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child("百战小助手 · GPUI 移植版"),
+                    ),
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
                     .text_sm()
-                    .text_color(rgb(0x5f6368))
-                    .child("枫影本地快照 + JX3API 单角色在线查询。"),
+                    .text_color(rgb(0x7b8494))
+                    .child(self.status.clone())
+                    .child("·")
+                    .child(self.skill_catalog_status.clone()),
             )
-            .child(
-                div()
-                    .id("refresh")
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(0x3761e8))
-                    .text_color(rgb(0xffffff))
-                    .child("重新扫描游戏目录")
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
-            .child(div().text_sm().child(self.status.clone()))
             .child(
                 div()
                     .p_4()
                     .rounded_lg()
                     .bg(rgb(0xffffff))
                     .border_1()
-                    .border_color(rgb(0xe5e7eb))
+                    .border_color(rgb(0xe3e7ee))
                     .flex()
-                    .flex_col()
-                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("JX3API 单角色查询"),
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("数据同步"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(0x7b8494))
+                                    .child("JX3API 令牌保存在系统凭据库"),
+                            ),
                     )
-                    .child("令牌只保存在系统凭据库；复制 LV.2 令牌后点击保存。")
                     .child(
                         div()
                             .flex()
@@ -425,6 +637,7 @@ impl Render for MonsterHelper {
                                     .rounded_md()
                                     .bg(rgb(0x3761e8))
                                     .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
                                     .child("从剪贴板保存令牌")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.save_api_token_from_clipboard(cx)
@@ -438,6 +651,8 @@ impl Render for MonsterHelper {
                                         .py_2()
                                         .rounded_md()
                                         .bg(rgb(0xf3f4f6))
+                                        .text_color(rgb(0x5f6877))
+                                        .cursor_pointer()
                                         .child("清除令牌")
                                         .on_click(
                                             cx.listener(|this, _, _, cx| this.clear_api_token(cx)),
@@ -445,69 +660,35 @@ impl Render for MonsterHelper {
                                 )
                             }),
                     )
-                    .child(div().text_sm().child(self.api_status.clone())),
-            )
-            .child(
-                div()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(rgb(0xffffff))
-                    .border_1()
-                    .border_color(rgb(0xe5e7eb))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("技能目录"),
-                    )
-                    .child(div().text_sm().child(self.skill_catalog_status.clone()))
-                    .child(
-                        div()
-                            .id("reload-skills")
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(rgb(0xf3f4f6))
-                            .child("重新加载技能目录")
-                            .on_click(cx.listener(|this, _, _, cx| this.load_skill_catalog(cx))),
+                            .text_sm()
+                            .text_color(rgb(0x7b8494))
+                            .child(self.api_status.clone()),
                     ),
             )
             .child(
                 div()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(rgb(0xffffff))
-                    .border_1()
-                    .border_color(rgb(0xe5e7eb))
                     .flex()
-                    .flex_col()
-                    .gap_2()
+                    .items_center()
+                    .justify_between()
                     .child(
                         div()
+                            .text_lg()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("检测到的游戏目录"),
+                            .child("我的角色"),
                     )
-                    .children(directories),
+                    .child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(0xe9efff))
+                            .text_color(rgb(0x2449ad))
+                            .child("+ 创建角色"),
+                    ),
             )
-            .child(
-                div()
-                    .p_4()
-                    .rounded_lg()
-                    .bg(rgb(0xffffff))
-                    .border_1()
-                    .border_color(rgb(0xe5e7eb))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("枫影角色快照"),
-                    )
-                    .children(snapshot_rows),
-            );
+            .child(div().flex().flex_wrap().gap_4().children(account_cards));
 
         if let Some(result) = &self.api_result {
             let snapshot = &result.snapshot;
@@ -533,12 +714,19 @@ impl Render for MonsterHelper {
                     div()
                         .id(("api-skill", index))
                         .flex()
+                        .items_center()
                         .justify_between()
                         .gap_3()
-                        .child(format!(
-                            "{} · {} · {}",
-                            skill.leader_name, skill.skill_name, match_text
-                        ))
+                        .py_2()
+                        .border_1()
+                        .border_color(rgb(0xf0f2f5))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_sm()
+                                .child(format!("{} · {}", skill.leader_name, skill.skill_name)),
+                        )
+                        .child(div().text_sm().text_color(rgb(0x7b8494)).child(match_text))
                         .child(format!("{}重", skill.skill_level))
                 })
                 .collect::<Vec<_>>();
@@ -547,76 +735,231 @@ impl Render for MonsterHelper {
             } else {
                 record.role_name.clone()
             };
-            root = root.child(
+            content = content.child(
                 div()
-                    .p_4()
+                    .p_5()
                     .rounded_lg()
                     .bg(rgb(0xffffff))
                     .border_1()
-                    .border_color(rgb(0xe5e7eb))
+                    .border_color(rgb(0xe3e7ee))
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(format!(
-                        "线上百战记录：{} / {} / {}",
-                        record.zone, record.server, role_name
-                    )))
-                    .child(format!(
-                        "API skill_energy {} · API skill_stamina {}；本地快照 精神 {} · 耐力 {}",
-                        record.skill_energy,
-                        record.skill_stamina,
-                        snapshot.spirit,
-                        snapshot.endurance
-                    ))
-                    .when(result.calculated.is_some(), |this| {
-                        let calculated = result.calculated.as_ref().unwrap();
-                        this.child(format!(
-                            "Rust 规则计算：精神 {} · 耐力 {}；同重收集后 {}；参与 {} 个首领",
-                            calculated.spirit,
-                            calculated.endurance,
-                            calculated.same_level_spirit_endurance,
-                            calculated.boss_count
-                        ))
-                    })
-                    .child(format!(
-                        "技能重数 {} 条 · 角色 ID {} · 更新时间戳 {}",
-                        record.skill_count,
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(format!("角色详情 · {} / {}", record.server, role_name)),
+                            )
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(0xe8f7ee))
+                                    .text_color(rgb(0x27844b))
+                                    .child("在线数据"),
+                            ),
+                    )
+                    .child(div().flex().gap_3().children(vec![
+                            div()
+                                .flex_1()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(0xfff4f4))
+                                .child(format!("API 精神\n{}", record.skill_energy)),
+                            div()
+                                .flex_1()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(0xf1f6ff))
+                                .child(format!("API 耐力\n{}", record.skill_stamina)),
+                            div()
+                                .flex_1()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(0xf7f3ff))
+                                .child(format!("技能重数\n{} 条", record.skill_count)),
+                            div()
+                                .flex_1()
+                                .p_3()
+                                .rounded_md()
+                                .bg(rgb(0xf5f6f8))
+                                .child(format!(
+                                    "映射\n{}/{}",
+                                    result.mapping.matched,
+                                    record.skill_list.len()
+                                )),
+                        ]))
+                    .child(div().text_sm().text_color(rgb(0x8a93a3)).child(format!(
+                        "区服 {} · 角色 ID {} · 更新时间 {}",
+                        record.zone,
                         if record.global_id.is_empty() {
                             record.role_id.as_str()
                         } else {
                             record.global_id.as_str()
                         },
                         record.update_time
-                    ))
-                    .child(format!(
-                        "技能映射：已匹配 {} 条，未匹配 {} 条，歧义 {} 条",
-                        result.mapping.matched, result.mapping.missing, result.mapping.ambiguous
-                    ))
+                    )))
+                    .when_some(result.calculated, |this, calculated| {
+                        this.child(div().text_sm().text_color(rgb(0x667085)).child(format!(
+                            "Rust 规则计算：精神 {} · 耐力 {} · 同重收集后 {} · 参与 {} 个首领",
+                            calculated.spirit,
+                            calculated.endurance,
+                            calculated.same_level_spirit_endurance,
+                            calculated.boss_count
+                        )))
+                    })
                     .child(
                         div()
-                            .id("apply-api-skills")
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(rgb(0xe9efff))
-                            .text_color(rgb(0x2449ad))
-                            .child("应用已匹配技能到当前窗口")
-                            .on_click(cx.listener(|this, _, _, cx| this.apply_api_result(cx))),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("技能重数"),
+                            )
+                            .child(
+                                div()
+                                    .id("apply-api-skills")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0xe9efff))
+                                    .text_color(rgb(0x2449ad))
+                                    .cursor_pointer()
+                                    .child("应用已匹配技能")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.apply_api_result(cx)),
+                                    ),
+                            ),
                     )
                     .children(skills),
             );
         }
 
-        root
+        if self.active_page != Page::Role {
+            let page = self.active_page;
+            let hint = match page {
+                Page::Home => "欢迎回来。这里保留原版首页的信息区和快捷入口位置。",
+                Page::Stat => "统计表格的列配置、筛选栏和角色汇总区已经预留，后续接入数据。",
+                Page::Boss => "首领页保留角色选择、筛选条件和首领收集进度区，后续接入数据。",
+                Page::Map => "地图页保留地图信息卡和首领入口位置，后续接入数据。",
+                Page::Planning => "规划页保留技能需求、角色筛选和计划结果区，后续接入数据。",
+                Page::Role => "",
+                Page::Setting => "设置页保留数据管理、显示偏好和更新检查区。",
+            };
+            content = div()
+                .id("content")
+                .flex_1()
+                .overflow_y_scroll()
+                .bg(rgb(0xf5f6f8))
+                .flex()
+                .flex_col()
+                .gap_4()
+                .p_7()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_2xl()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child(page.label()),
+                        )
+                        .child(
+                            div()
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgb(0xffffff))
+                                .border_1()
+                                .border_color(rgb(0xe3e7ee))
+                                .text_color(rgb(0x7b8494))
+                                .child("页面设置"),
+                        ),
+                )
+                .child(div().text_sm().text_color(rgb(0x7b8494)).child(hint))
+                .child(div().flex().gap_4().children(vec![
+                            div()
+                                .flex_1()
+                                .p_5()
+                                .rounded_lg()
+                                .bg(rgb(0xffffff))
+                                .border_1()
+                                .border_color(rgb(0xe3e7ee))
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("筛选与操作"),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(36.0))
+                                        .rounded_md()
+                                        .bg(rgb(0xf5f6f8))
+                                        .text_color(rgb(0xa0a8b5))
+                                        .flex()
+                                        .items_center()
+                                        .px_3()
+                                        .child("搜索、角色选择或筛选条件"),
+                                ),
+                            div()
+                                .flex_1()
+                                .p_5()
+                                .rounded_lg()
+                                .bg(rgb(0xffffff))
+                                .border_1()
+                                .border_color(rgb(0xe3e7ee))
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child("内容区域"),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(120.0))
+                                        .rounded_md()
+                                        .bg(rgb(0xf8fafc))
+                                        .text_color(rgb(0xa0a8b5))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child("数据接入后显示在这里"),
+                                ),
+                        ]));
+        }
+
+        div()
+            .id("main-content")
+            .size_full()
+            .flex()
+            .bg(rgb(0xf5f6f8))
+            .child(sidebar)
+            .child(content)
     }
 }
-
 fn main() {
     Application::new().run(|cx: &mut App| {
         let game_dirs = detect_game_dirs();
         let (snapshots, errors) = load_snapshots(&game_dirs);
         let status = status_text(game_dirs.len(), snapshots.len(), &errors);
         let state = MonsterHelper {
+            active_page: Page::Role,
             game_dirs,
             snapshots,
             status,
