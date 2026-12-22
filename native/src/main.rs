@@ -1,6 +1,7 @@
 mod fengying;
 mod jx3api;
 mod skills;
+mod spirit;
 
 use fengying::{detect_game_dirs, read_snapshots, FengyingSnapshot};
 use gpui::{
@@ -8,6 +9,8 @@ use gpui::{
     Window, WindowBounds, WindowOptions,
 };
 use skills::{fetch_catalog, SkillCatalog, SkillMapping, SkillMatch};
+use spirit::SpiritEnduranceResult;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 const JX3API_CREDENTIAL_KEY: &str = "https://www.jx3api.com/monster-helper";
@@ -29,6 +32,7 @@ struct ApiResult {
     snapshot: FengyingSnapshot,
     record: jx3api::Jx3MonsterRecord,
     mapping: SkillMapping,
+    calculated: Option<SpiritEnduranceResult>,
 }
 
 impl MonsterHelper {
@@ -192,6 +196,9 @@ impl MonsterHelper {
                                 missing: record.skill_list.len(),
                                 ambiguous: 0,
                             });
+                        let calculated = skill_catalog.as_ref().map(|catalog| {
+                            spirit::calculate(&mapped_levels(&mapping), snapshot.sex, catalog)
+                        });
                         this.api_status = format!(
                             "查询成功：{} / {}，API 返回 {} 个技能重数记录；已匹配 {} 条。",
                             record.server, record.role_name, record.skill_count, mapping.matched
@@ -202,6 +209,7 @@ impl MonsterHelper {
                             snapshot,
                             record,
                             mapping,
+                            calculated,
                         });
                     }
                     Err(error) => {
@@ -220,6 +228,7 @@ impl MonsterHelper {
         };
         let snapshot_index = result.snapshot_index;
         let mapping = result.mapping.clone();
+        let calculated = result.calculated;
         let Some(snapshot) = self.snapshots.get_mut(snapshot_index) else {
             self.api_status = "当前快照已经不存在，无法应用。".into();
             cx.notify();
@@ -232,6 +241,10 @@ impl MonsterHelper {
             };
             snapshot.levels.insert(id, skill.level);
             applied += 1;
+        }
+        if let Some(calculated) = calculated {
+            snapshot.spirit = calculated.spirit;
+            snapshot.endurance = calculated.endurance;
         }
         if let Some(result) = self.api_result.as_mut() {
             result.snapshot = snapshot.clone();
@@ -257,6 +270,17 @@ fn load_snapshots(game_dirs: &[PathBuf]) -> (Vec<FengyingSnapshot>, Vec<String>)
         }
     }
     (snapshots, errors)
+}
+
+fn mapped_levels(mapping: &SkillMapping) -> BTreeMap<i64, i64> {
+    mapping
+        .skills
+        .iter()
+        .filter_map(|skill| match &skill.skill_match {
+            SkillMatch::Matched(id) => Some((*id, skill.level)),
+            SkillMatch::Missing | SkillMatch::Ambiguous(_) => None,
+        })
+        .collect()
 }
 
 fn status_text(directories: usize, snapshots: usize, errors: &[String]) -> SharedString {
@@ -544,6 +568,16 @@ impl Render for MonsterHelper {
                         snapshot.spirit,
                         snapshot.endurance
                     ))
+                    .when(result.calculated.is_some(), |this| {
+                        let calculated = result.calculated.as_ref().unwrap();
+                        this.child(format!(
+                            "Rust 规则计算：精神 {} · 耐力 {}；同重收集后 {}；参与 {} 个首领",
+                            calculated.spirit,
+                            calculated.endurance,
+                            calculated.same_level_spirit_endurance,
+                            calculated.boss_count
+                        ))
+                    })
                     .child(format!(
                         "技能重数 {} 条 · 角色 ID {} · 更新时间戳 {}",
                         record.skill_count,

@@ -9,6 +9,8 @@ const SKILLS_URL: &str = "https://node.jx3box.com/monster/skills";
 pub struct SkillDefinition {
     pub id: i64,
     pub name: String,
+    pub boss_alias: String,
+    pub gender: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +61,10 @@ struct RawSkill {
     output_id: i64,
     #[serde(rename = "szSkillName")]
     name: String,
+    #[serde(rename = "szBossName", default)]
+    boss_alias: String,
+    #[serde(rename = "nSex", default)]
+    gender: i64,
     #[serde(rename = "bDeprecated", default)]
     deprecated: i64,
 }
@@ -85,18 +91,7 @@ pub fn fetch_catalog() -> Result<SkillCatalog, String> {
 }
 
 impl SkillCatalog {
-    fn from_raw(raw_skills: Vec<RawSkill>) -> Self {
-        let definitions = raw_skills
-            .into_iter()
-            .filter(|skill| {
-                skill.deprecated != 1 && skill.output_id > 0 && !skill.name.trim().is_empty()
-            })
-            .map(|skill| SkillDefinition {
-                id: skill.output_id,
-                name: skill.name.trim().to_owned(),
-            })
-            .collect::<Vec<_>>();
-
+    pub fn from_definitions(definitions: Vec<SkillDefinition>) -> Self {
         let mut by_name: HashMap<String, Vec<i64>> = HashMap::new();
         let mut by_compact_name: HashMap<String, Vec<i64>> = HashMap::new();
         for definition in &definitions {
@@ -116,8 +111,28 @@ impl SkillCatalog {
         }
     }
 
+    fn from_raw(raw_skills: Vec<RawSkill>) -> Self {
+        let definitions = raw_skills
+            .into_iter()
+            .filter(|skill| {
+                skill.deprecated != 1 && skill.output_id > 0 && !skill.name.trim().is_empty()
+            })
+            .map(|skill| SkillDefinition {
+                id: skill.output_id,
+                name: skill.name.trim().to_owned(),
+                boss_alias: skill.boss_alias.trim().to_owned(),
+                gender: skill.gender,
+            })
+            .collect::<Vec<_>>();
+        Self::from_definitions(definitions)
+    }
+
     pub fn len(&self) -> usize {
         self.definitions.len()
+    }
+
+    pub fn definitions(&self) -> &[SkillDefinition] {
+        &self.definitions
     }
 
     pub fn match_name(&self, name: &str) -> SkillMatch {
@@ -184,16 +199,22 @@ mod tests {
             RawSkill {
                 output_id: 30535,
                 name: "空穴来风".to_owned(),
+                boss_alias: "冯度".to_owned(),
+                gender: 0,
                 deprecated: 0,
             },
             RawSkill {
                 output_id: 30599,
                 name: "一刀柄锤".to_owned(),
+                boss_alias: "上衫勇刀".to_owned(),
+                gender: 0,
                 deprecated: 0,
             },
             RawSkill {
                 output_id: 99999,
                 name: "已废弃".to_owned(),
+                boss_alias: "".to_owned(),
+                gender: 0,
                 deprecated: 1,
             },
         ])
