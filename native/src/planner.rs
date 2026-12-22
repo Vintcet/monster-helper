@@ -132,13 +132,11 @@ fn recommend_for_current_map(
 
     for healer_index in healers {
         let healer = &plans[healer_index];
-        for first_index in 0..plans.len() {
-            let first = &plans[first_index];
+        for (first_index, first) in plans.iter().enumerate() {
             if first_index == healer_index || first.account == healer.account {
                 continue;
             }
-            for second_index in first_index + 1..plans.len() {
-                let second = &plans[second_index];
+            for (second_index, second) in plans.iter().enumerate().skip(first_index + 1) {
                 if second_index == healer_index
                     || second.account == healer.account
                     || second.account == first.account
