@@ -552,6 +552,10 @@ fn displayed_energy(
             },
         );
     }
+    // 重数收集分档还没确认，规则计算值不完整；未调用 JX3API 时以枫影快照原值为准。
+    if snapshot.spirit > 0 || snapshot.endurance > 0 {
+        return (snapshot.spirit, snapshot.endurance);
+    }
     calculated.unwrap_or((snapshot.spirit, snapshot.endurance))
 }
 
@@ -726,6 +730,7 @@ impl Render for MonsterHelper {
                         div()
                             .id(("role-card", index))
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_3()
                             .p_3()
@@ -839,8 +844,7 @@ impl Render for MonsterHelper {
                     .collect::<Vec<_>>();
 
                 div()
-                    .w(px(330.0))
-                    .flex_shrink_0()
+                    .w_full()
                     .p_4()
                     .rounded_lg()
                     .bg(rgb(0xffffff))
@@ -1004,6 +1008,7 @@ impl Render for MonsterHelper {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_3()
                     .text_sm()
@@ -1020,6 +1025,7 @@ impl Render for MonsterHelper {
                     .border_1()
                     .border_color(rgb(0xe3e7ee))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_4()
@@ -1043,6 +1049,7 @@ impl Render for MonsterHelper {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap_2()
                             .child(
                                 div()
@@ -1382,7 +1389,7 @@ impl Render for MonsterHelper {
                     )))
                     .when_some(result.calculated.clone(), |this, calculated| {
                         this.child(div().text_sm().text_color(rgb(0x667085)).child(format!(
-                            "Rust 规则计算：精神 {} · 耐力 {} · 同重收集后 {} · 参与 {} 个首领",
+                            "Rust 规则计算（未计重数收集）：精神 {} · 耐力 {} · 基础值 {} · 参与 {} 个首领",
                             calculated.spirit,
                             calculated.endurance,
                             calculated.same_level_spirit_endurance,
@@ -1421,15 +1428,15 @@ impl Render for MonsterHelper {
         if self.active_page != Page::Role {
             let page = self.active_page;
             let hint = match page {
-                Page::Home => "欢迎回来。这里保留原版首页的信息区和快捷入口位置。",
-                Page::Stat => "统计表格的列配置、筛选栏和角色汇总区已经预留，后续接入数据。",
-                Page::Boss => "首领页保留角色选择、筛选条件和首领收集进度区，后续接入数据。",
+                Page::Home => "当前角色数据概况。",
+                Page::Stat => "角色精耐、可传功首领与技能数量汇总。",
+                Page::Boss => "按首领查看所有角色的收集进度。",
                 Page::Map => "展示本周百战地图、首领与效果。",
                 Page::Planning => {
                     "按本周 81–100 层掉落，列出各角色尚未达到目标重数且背包没有对应书的技能。"
                 }
                 Page::Role => "",
-                Page::Setting => "设置页保留数据管理、显示偏好和更新检查区。",
+                Page::Setting => "本地数据管理与导入导出。",
             };
             let page_body = match page {
                 Page::Home => div()
@@ -1471,6 +1478,7 @@ impl Render for MonsterHelper {
                                 .unwrap_or_default();
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap_4()
                                 .p_3()
@@ -1478,28 +1486,30 @@ impl Render for MonsterHelper {
                                 .border_color(rgb(0xf0f2f5))
                                 .child(
                                     div()
-                                        .w(px(150.0))
+                                        .w(px(120.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .child(snapshot.name.clone()),
                                 )
-                                .child(div().w(px(110.0)).text_sm().child(snapshot.server.clone()))
+                                .child(div().w(px(90.0)).text_sm().child(snapshot.server.clone()))
                                 .child(
                                     div()
-                                        .w(px(110.0))
+                                        .w(px(90.0))
                                         .text_sm()
                                         .child(format!("精神 {}", spirit)),
                                 )
                                 .child(
                                     div()
-                                        .w(px(110.0))
+                                        .w(px(90.0))
                                         .text_sm()
                                         .child(format!("耐力 {}", endurance)),
                                 )
-                                .child(div().text_sm().text_color(rgb(0x7b8494)).child(format!(
-                                    "{} 个可传功首领 · {} 个技能",
-                                    teach,
-                                    snapshot.levels.len()
-                                )))
+                                .child(div().flex_1().text_sm().text_color(rgb(0x7b8494)).child(
+                                    format!(
+                                        "{} 个可传功首领 · {} 个技能",
+                                        teach,
+                                        snapshot.levels.len()
+                                    ),
+                                ))
                         })
                         .collect::<Vec<_>>();
                     div()
@@ -1534,6 +1544,7 @@ impl Render for MonsterHelper {
                                 .map(|(boss, progress)| {
                                     div()
                                         .flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap_3()
                                         .p_3()
@@ -1541,17 +1552,17 @@ impl Render for MonsterHelper {
                                         .border_color(rgb(0xf0f2f5))
                                         .child(
                                             div()
-                                                .w(px(140.0))
+                                                .w(px(120.0))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .child(boss),
                                         )
                                         .child(
                                             div()
-                                                .w(px(150.0))
+                                                .w(px(110.0))
                                                 .text_sm()
                                                 .child(snapshot.name.clone()),
                                         )
-                                        .child(div().w(px(110.0)).text_sm().child(format!(
+                                        .child(div().w(px(90.0)).text_sm().child(format!(
                                             "收集 {}/{}",
                                             progress.collect_count, progress.collect_total
                                         )))
@@ -1599,6 +1610,7 @@ impl Render for MonsterHelper {
                                 .map(|floor| {
                                     div()
                                         .flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap_3()
                                         .p_3()
@@ -1610,8 +1622,8 @@ impl Render for MonsterHelper {
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .child(format!("第 {} 层", floor.floor)),
                                         )
-                                        .child(div().w(px(150.0)).child(floor.boss_name.clone()))
-                                        .child(div().w(px(190.0)).text_sm().child(
+                                        .child(div().w(px(120.0)).child(floor.boss_name.clone()))
+                                        .child(div().w(px(160.0)).text_sm().child(
                                             if floor.effect_name.is_empty() {
                                                 "无特殊效果".to_owned()
                                             } else {
@@ -1677,6 +1689,7 @@ impl Render for MonsterHelper {
                         .map(|need| {
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap_3()
                                 .p_3()

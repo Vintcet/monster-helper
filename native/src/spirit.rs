@@ -1,13 +1,15 @@
 use crate::skills::SkillCatalog;
 use std::collections::BTreeMap;
 
-const BASE_SPIRIT_ENDURANCE: i64 = 10_000;
+const BASE_SPIRIT_ENDURANCE: i64 = 1_000;
 const MAX_SKILL_LEVEL: i64 = 13;
 const LEVEL_SPIRIT_ENDURANCE_COEF: [i64; 14] = [
     0, 80, 80, 80, 80, 80, 160, 240, 400, 600, 900, 1_800, 1_900, 3_600,
 ];
 const SAME_LEVEL_THRESHOLDS: [usize; 3] = [3, 10, 20];
-const SAME_LEVEL_BONUS: [i64; 3] = [7_200, 0, 0];
+// 官方未公布 3/10/20 分档数值。5 份快照的残留分别是 16200、10760、100，
+// 不是固定分档，不能用单一数组；在确认规则前这里不计入，避免拿假数值冒充计算结果。
+const SAME_LEVEL_BONUS: [i64; 3] = [0, 0, 0];
 const TEACH_SPIRIT_ENDURANCE_REQUIRE: [Option<i64>; 8] = [
     None,
     Some(15_000),
@@ -52,17 +54,6 @@ macro_rules! gender_rule {
     };
 }
 
-macro_rules! no_coef_rule {
-    ($name:literal, $alias:literal) => {
-        BossRule {
-            name: $name,
-            skill_alias: $alias,
-            female_coef: None,
-            male_coef: None,
-        }
-    };
-}
-
 const BOSS_RULES: &[BossRule] = &[
     rule!("卫栖梧", "卫栖梧", 0.3, 0.7),
     rule!("牡丹", "牡丹", 0.8, 0.2),
@@ -97,9 +88,9 @@ const BOSS_RULES: &[BossRule] = &[
     rule!("韦柔丝（困境）", "韦柔丝·困境", 0.2, 0.8),
     rule!("肖红", "肖红", 0.8, 0.2),
     rule!("罗伊客", "罗伊客", 0.4, 0.6),
-    no_coef_rule!("哈桑", "哈桑"),
-    no_coef_rule!("雨卓承", "雨卓承"),
-    no_coef_rule!("雨卓承·隐居", "雨卓承·隐居"),
+    rule!("哈桑", "哈桑", 0.3, 0.7),
+    rule!("雨卓承", "雨卓承", 0.6, 0.4),
+    rule!("雨卓承·隐居", "雨卓承·隐居", 0.6, 0.4),
 ];
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -118,7 +109,6 @@ pub struct SpiritEnduranceResult {
     pub endurance: i64,
     pub same_level_spirit_endurance: i64,
     pub boss_count: usize,
-    #[allow(dead_code)] // Transfer data will be consumed when the statistics view is ported.
     pub teach: [usize; (MAX_SKILL_LEVEL + 1) as usize],
     pub bosses: Vec<(String, BossProgress)>,
 }
@@ -140,11 +130,15 @@ pub fn calculate(
         }
         skill_level_count[level as usize] += 1;
     }
-    let max_same_level_count = skill_level_count.iter().copied().max().unwrap_or_default();
-    for (index, threshold) in SAME_LEVEL_THRESHOLDS.iter().enumerate() {
-        if max_same_level_count >= *threshold {
-            spirit += SAME_LEVEL_BONUS[index];
-            endurance += SAME_LEVEL_BONUS[index];
+    // 按“达到该重数及以上的技能本数”逐重判断，沿用原项目旧口径；
+    // SAME_LEVEL_BONUS 尚未确认，当前三档都是 0，不会凭空增加精耐。
+    for level in 1..=MAX_SKILL_LEVEL as usize {
+        let count = skill_level_count[level..].iter().sum::<usize>();
+        for (index, threshold) in SAME_LEVEL_THRESHOLDS.iter().enumerate() {
+            if count >= *threshold {
+                spirit += SAME_LEVEL_BONUS[index];
+                endurance += SAME_LEVEL_BONUS[index];
+            }
         }
     }
     let same_level_spirit_endurance = spirit;
@@ -266,7 +260,7 @@ mod tests {
     use crate::skills::{SkillCatalog, SkillDefinition};
 
     #[test]
-    fn uses_original_base_and_same_level_bonus() {
+    fn uses_new_season_base_without_unconfirmed_same_level_bonus() {
         let catalog = SkillCatalog::from_definitions(vec![
             SkillDefinition {
                 id: 1,
@@ -292,13 +286,13 @@ mod tests {
         ]);
         let levels = BTreeMap::from([(1, 1), (2, 1), (3, 1)]);
         let result = calculate(&levels, 1, &catalog);
-        assert_eq!(result.same_level_spirit_endurance, 17_200);
-        assert_eq!(result.spirit, 17_200);
-        assert_eq!(result.endurance, 17_200);
+        assert_eq!(result.same_level_spirit_endurance, 1_000);
+        assert_eq!(result.spirit, 1_000);
+        assert_eq!(result.endurance, 1_000);
     }
 
     #[test]
-    fn same_level_bonus_requires_three_skills_at_one_level() {
+    fn unconfirmed_same_level_bonus_is_not_applied() {
         let catalog = SkillCatalog::from_definitions(vec![
             SkillDefinition {
                 id: 1,
@@ -324,7 +318,7 @@ mod tests {
         ]);
         let levels = BTreeMap::from([(1, 1), (2, 2), (3, 3)]);
         let result = calculate(&levels, 1, &catalog);
-        assert_eq!(result.same_level_spirit_endurance, 10_000);
+        assert_eq!(result.same_level_spirit_endurance, 1_000);
     }
 
     #[test]
@@ -371,5 +365,20 @@ mod tests {
         assert_eq!(progress.collect_level, 4);
         assert_eq!(progress.collect_count, 1);
         assert_eq!(progress.collect_total, 2);
+    }
+
+    #[test]
+    fn new_season_boss_coefficients_are_applied() {
+        let catalog = SkillCatalog::from_definitions(vec![SkillDefinition {
+            id: 1,
+            input_id: 1,
+            name: "巨刃碾压".to_owned(),
+            boss_alias: "哈桑".to_owned(),
+            gender: 0,
+        }]);
+        let result = calculate(&BTreeMap::from([(1, 10)]), 1, &catalog);
+        assert_eq!(result.boss_count, 1);
+        assert_eq!(result.spirit, 1_000 + 810);
+        assert_eq!(result.endurance, 1_000 + 1_890);
     }
 }
