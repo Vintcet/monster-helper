@@ -1,11 +1,13 @@
 mod fengying;
 mod jx3api;
+mod skills;
 
 use fengying::{detect_game_dirs, read_snapshots, FengyingSnapshot};
 use gpui::{
     div, prelude::*, px, rgb, size, App, Application, Bounds, Context, Render, SharedString,
     Window, WindowBounds, WindowOptions,
 };
+use skills::{fetch_catalog, SkillCatalog, SkillMapping, SkillMatch};
 use std::path::PathBuf;
 
 const JX3API_CREDENTIAL_KEY: &str = "https://www.jx3api.com/monster-helper";
@@ -17,7 +19,16 @@ struct MonsterHelper {
     api_token: Option<String>,
     api_status: SharedString,
     api_busy: bool,
-    api_result: Option<(FengyingSnapshot, jx3api::Jx3MonsterRecord)>,
+    skill_catalog: Option<SkillCatalog>,
+    skill_catalog_status: SharedString,
+    api_result: Option<ApiResult>,
+}
+
+struct ApiResult {
+    snapshot_index: usize,
+    snapshot: FengyingSnapshot,
+    record: jx3api::Jx3MonsterRecord,
+    mapping: SkillMapping,
 }
 
 impl MonsterHelper {
@@ -25,8 +36,33 @@ impl MonsterHelper {
         self.game_dirs = detect_game_dirs();
         let (snapshots, errors) = load_snapshots(&self.game_dirs);
         self.snapshots = snapshots;
+        self.api_result = None;
         self.status = status_text(self.game_dirs.len(), self.snapshots.len(), &errors);
         cx.notify();
+    }
+
+    fn load_skill_catalog(&mut self, cx: &mut Context<Self>) {
+        self.skill_catalog_status = "正在加载技能目录……".into();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor.spawn(async move { fetch_catalog() }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(catalog) => {
+                        this.skill_catalog_status =
+                            format!("已加载 {} 个技能，可映射 JX3API 技能重数。", catalog.len())
+                                .into();
+                        this.skill_catalog = Some(catalog);
+                    }
+                    Err(error) => {
+                        this.skill_catalog = None;
+                        this.skill_catalog_status = error.into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_api_token(&mut self, cx: &mut Context<Self>) {
@@ -134,6 +170,8 @@ impl MonsterHelper {
         cx.notify();
 
         let requested_snapshot = snapshot.clone();
+        let snapshot_index = index;
+        let skill_catalog = self.skill_catalog.clone();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = executor
@@ -145,12 +183,26 @@ impl MonsterHelper {
                 this.api_busy = false;
                 match result {
                     Ok(record) => {
+                        let mapping = skill_catalog
+                            .as_ref()
+                            .map(|catalog| catalog.map_record(&record))
+                            .unwrap_or_else(|| SkillMapping {
+                                skills: Vec::new(),
+                                matched: 0,
+                                missing: record.skill_list.len(),
+                                ambiguous: 0,
+                            });
                         this.api_status = format!(
-                            "查询成功：{} / {}，API 返回 {} 个技能重数记录。",
-                            record.server, record.role_name, record.skill_count
+                            "查询成功：{} / {}，API 返回 {} 个技能重数记录；已匹配 {} 条。",
+                            record.server, record.role_name, record.skill_count, mapping.matched
                         )
                         .into();
-                        this.api_result = Some((snapshot, record));
+                        this.api_result = Some(ApiResult {
+                            snapshot_index,
+                            snapshot,
+                            record,
+                            mapping,
+                        });
                     }
                     Err(error) => {
                         this.api_status = error.into();
@@ -160,6 +212,36 @@ impl MonsterHelper {
             });
         })
         .detach();
+    }
+
+    fn apply_api_result(&mut self, cx: &mut Context<Self>) {
+        let Some(result) = self.api_result.as_ref() else {
+            return;
+        };
+        let snapshot_index = result.snapshot_index;
+        let mapping = result.mapping.clone();
+        let Some(snapshot) = self.snapshots.get_mut(snapshot_index) else {
+            self.api_status = "当前快照已经不存在，无法应用。".into();
+            cx.notify();
+            return;
+        };
+        let mut applied = 0;
+        for skill in &mapping.skills {
+            let SkillMatch::Matched(id) = skill.skill_match else {
+                continue;
+            };
+            snapshot.levels.insert(id, skill.level);
+            applied += 1;
+        }
+        if let Some(result) = self.api_result.as_mut() {
+            result.snapshot = snapshot.clone();
+        }
+        self.api_status = format!(
+            "已将 {} 条已匹配技能重数应用到当前窗口；未匹配 {} 条、歧义 {} 条保持不变。",
+            applied, mapping.missing, mapping.ambiguous
+        )
+        .into();
+        cx.notify();
     }
 }
 
@@ -354,6 +436,33 @@ impl Render for MonsterHelper {
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("技能目录"),
+                    )
+                    .child(div().text_sm().child(self.skill_catalog_status.clone()))
+                    .child(
+                        div()
+                            .id("reload-skills")
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(0xf3f4f6))
+                            .child("重新加载技能目录")
+                            .on_click(cx.listener(|this, _, _, cx| this.load_skill_catalog(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(rgb(0xffffff))
+                    .border_1()
+                    .border_color(rgb(0xe5e7eb))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("检测到的游戏目录"),
                     )
                     .children(directories),
@@ -376,18 +485,36 @@ impl Render for MonsterHelper {
                     .children(snapshot_rows),
             );
 
-        if let Some((snapshot, record)) = &self.api_result {
+        if let Some(result) = &self.api_result {
+            let snapshot = &result.snapshot;
+            let record = &result.record;
             let skills = record
                 .skill_list
                 .iter()
                 .enumerate()
                 .map(|(index, skill)| {
+                    let match_text = match result
+                        .mapping
+                        .skills
+                        .get(index)
+                        .map(|item| &item.skill_match)
+                    {
+                        Some(SkillMatch::Matched(id)) => format!("已匹配 #{id}"),
+                        Some(SkillMatch::Missing) => "未匹配本地技能目录".to_owned(),
+                        Some(SkillMatch::Ambiguous(ids)) => {
+                            format!("名称歧义：{} 个候选", ids.len())
+                        }
+                        None => "未加载技能目录".to_owned(),
+                    };
                     div()
                         .id(("api-skill", index))
                         .flex()
                         .justify_between()
                         .gap_3()
-                        .child(format!("{} · {}", skill.leader_name, skill.skill_name))
+                        .child(format!(
+                            "{} · {} · {}",
+                            skill.leader_name, skill.skill_name, match_text
+                        ))
                         .child(format!("{}重", skill.skill_level))
                 })
                 .collect::<Vec<_>>();
@@ -427,6 +554,21 @@ impl Render for MonsterHelper {
                         },
                         record.update_time
                     ))
+                    .child(format!(
+                        "技能映射：已匹配 {} 条，未匹配 {} 条，歧义 {} 条",
+                        result.mapping.matched, result.mapping.missing, result.mapping.ambiguous
+                    ))
+                    .child(
+                        div()
+                            .id("apply-api-skills")
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(0xe9efff))
+                            .text_color(rgb(0x2449ad))
+                            .child("应用已匹配技能到当前窗口")
+                            .on_click(cx.listener(|this, _, _, cx| this.apply_api_result(cx))),
+                    )
                     .children(skills),
             );
         }
@@ -447,6 +589,8 @@ fn main() {
             api_token: None,
             api_status: "正在读取系统凭据库……".into(),
             api_busy: false,
+            skill_catalog: None,
+            skill_catalog_status: "正在读取技能目录……".into(),
             api_result: None,
         };
         let bounds = Bounds::centered(None, size(px(900.0), px(640.0)), cx);
@@ -462,6 +606,7 @@ fn main() {
             |_, cx| {
                 let view = cx.new(|_| state);
                 view.update(cx, |this, cx| this.load_api_token(cx));
+                view.update(cx, |this, cx| this.load_skill_catalog(cx));
                 view
             },
         )

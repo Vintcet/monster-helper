@@ -1,0 +1,210 @@
+use crate::jx3api::Jx3MonsterRecord;
+use reqwest::blocking::Client;
+use serde::Deserialize;
+use std::{collections::HashMap, time::Duration};
+
+const SKILLS_URL: &str = "https://node.jx3box.com/monster/skills";
+
+#[derive(Debug, Clone)]
+pub struct SkillDefinition {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SkillCatalog {
+    definitions: Vec<SkillDefinition>,
+    by_name: HashMap<String, Vec<i64>>,
+    by_compact_name: HashMap<String, Vec<i64>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillMatch {
+    Matched(i64),
+    Missing,
+    Ambiguous(Vec<i64>),
+}
+
+#[derive(Debug, Clone)]
+pub struct MappedSkill {
+    pub level: i64,
+    pub skill_match: SkillMatch,
+}
+
+#[derive(Debug, Clone)]
+pub struct SkillMapping {
+    pub skills: Vec<MappedSkill>,
+    pub matched: usize,
+    pub missing: usize,
+    pub ambiguous: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillsEnvelope {
+    code: i64,
+    #[serde(default)]
+    msg: String,
+    data: SkillsData,
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillsData {
+    #[serde(default)]
+    list: Vec<RawSkill>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSkill {
+    #[serde(rename = "dwOutSkillID")]
+    output_id: i64,
+    #[serde(rename = "szSkillName")]
+    name: String,
+    #[serde(rename = "bDeprecated", default)]
+    deprecated: i64,
+}
+
+pub fn fetch_catalog() -> Result<SkillCatalog, String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|error| format!("无法创建技能目录客户端：{error}"))?;
+    let response = client
+        .get(SKILLS_URL)
+        .send()
+        .map_err(|error| format!("请求技能目录失败：{error}"))?;
+    let envelope: SkillsEnvelope = response
+        .json()
+        .map_err(|error| format!("解析技能目录失败：{error}"))?;
+    if envelope.code != 0 {
+        return Err(format!(
+            "技能目录返回错误 {}：{}",
+            envelope.code, envelope.msg
+        ));
+    }
+    Ok(SkillCatalog::from_raw(envelope.data.list))
+}
+
+impl SkillCatalog {
+    fn from_raw(raw_skills: Vec<RawSkill>) -> Self {
+        let definitions = raw_skills
+            .into_iter()
+            .filter(|skill| {
+                skill.deprecated != 1 && skill.output_id > 0 && !skill.name.trim().is_empty()
+            })
+            .map(|skill| SkillDefinition {
+                id: skill.output_id,
+                name: skill.name.trim().to_owned(),
+            })
+            .collect::<Vec<_>>();
+
+        let mut by_name: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut by_compact_name: HashMap<String, Vec<i64>> = HashMap::new();
+        for definition in &definitions {
+            push_unique(
+                by_name.entry(definition.name.clone()).or_default(),
+                definition.id,
+            );
+            let compact = compact_name(&definition.name);
+            if !compact.is_empty() {
+                push_unique(by_compact_name.entry(compact).or_default(), definition.id);
+            }
+        }
+        Self {
+            definitions,
+            by_name,
+            by_compact_name,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.definitions.len()
+    }
+
+    pub fn match_name(&self, name: &str) -> SkillMatch {
+        let trimmed = name.trim();
+        let candidates = self
+            .by_name
+            .get(trimmed)
+            .or_else(|| self.by_compact_name.get(&compact_name(trimmed)));
+        match candidates {
+            None => SkillMatch::Missing,
+            Some(ids) if ids.len() == 1 => SkillMatch::Matched(ids[0]),
+            Some(ids) => SkillMatch::Ambiguous(ids.clone()),
+        }
+    }
+
+    pub fn map_record(&self, record: &Jx3MonsterRecord) -> SkillMapping {
+        let skills = record
+            .skill_list
+            .iter()
+            .map(|skill| MappedSkill {
+                level: skill.skill_level,
+                skill_match: self.match_name(&skill.skill_name),
+            })
+            .collect::<Vec<_>>();
+        let matched = skills
+            .iter()
+            .filter(|skill| matches!(skill.skill_match, SkillMatch::Matched(_)))
+            .count();
+        let missing = skills
+            .iter()
+            .filter(|skill| skill.skill_match == SkillMatch::Missing)
+            .count();
+        let ambiguous = skills
+            .iter()
+            .filter(|skill| matches!(skill.skill_match, SkillMatch::Ambiguous(_)))
+            .count();
+        SkillMapping {
+            skills,
+            matched,
+            missing,
+            ambiguous,
+        }
+    }
+}
+
+fn compact_name(name: &str) -> String {
+    name.chars()
+        .filter(|character| !character.is_whitespace() && *character != '_' && *character != '-')
+        .collect()
+}
+
+fn push_unique(values: &mut Vec<i64>, value: i64) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog() -> SkillCatalog {
+        SkillCatalog::from_raw(vec![
+            RawSkill {
+                output_id: 30535,
+                name: "空穴来风".to_owned(),
+                deprecated: 0,
+            },
+            RawSkill {
+                output_id: 30599,
+                name: "一刀柄锤".to_owned(),
+                deprecated: 0,
+            },
+            RawSkill {
+                output_id: 99999,
+                name: "已废弃".to_owned(),
+                deprecated: 1,
+            },
+        ])
+    }
+
+    #[test]
+    fn maps_exact_and_compact_names() {
+        let catalog = catalog();
+        assert_eq!(catalog.match_name("空穴来风"), SkillMatch::Matched(30535));
+        assert_eq!(catalog.match_name("一刀-柄锤"), SkillMatch::Matched(30599));
+        assert_eq!(catalog.match_name("不存在"), SkillMatch::Missing);
+        assert_eq!(catalog.len(), 2);
+    }
+}
