@@ -816,6 +816,7 @@ impl Render for MonsterHelper {
                     .then_with(|| a.1.name.cmp(&b.1.name))
             }),
         }
+        let visible_role_count = visible_roles.len();
         let mut grouped = BTreeMap::<String, Vec<(usize, &FengyingSnapshot)>>::new();
         for (index, snapshot) in visible_roles {
             grouped
@@ -1172,7 +1173,7 @@ impl Render for MonsterHelper {
                                     .border_1()
                                     .border_color(rgb(0xe3e7ee))
                                     .text_color(rgb(0x7b8494))
-                                    .child(format!("{} 个角色", self.snapshots.len())),
+                                    .child(format!("{} 个角色", visible_role_count)),
                             )
                             .child(
                                 div()
@@ -1343,7 +1344,19 @@ impl Render for MonsterHelper {
                             ),
                     ),
             )
-            .child(div().flex().flex_wrap().gap_4().children(account_cards));
+            .child(if account_cards.is_empty() {
+                div()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(rgb(0xffffff))
+                    .border_1()
+                    .border_color(rgb(0xe3e7ee))
+                    .text_sm()
+                    .text_color(rgb(0x7b8494))
+                    .child("没有符合搜索或筛选条件的角色。")
+            } else {
+                div().flex().flex_wrap().gap_4().children(account_cards)
+            });
 
         if let Some(snapshot) = self.selected_role_key.as_ref().and_then(|key| {
             self.snapshots
