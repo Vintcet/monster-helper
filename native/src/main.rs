@@ -1476,6 +1476,19 @@ impl Render for MonsterHelper {
                                 .as_ref()
                                 .map(|result| result.teach.iter().skip(1).sum::<usize>())
                                 .unwrap_or_default();
+                            let rule_note = calculated
+                                .as_ref()
+                                .filter(|_| snapshot.spirit > 0 || snapshot.endurance > 0)
+                                .map(|result| {
+                                    let spirit_gap = snapshot.spirit - result.spirit;
+                                    let endurance_gap = snapshot.endurance - result.endurance;
+                                    if spirit_gap == 0 && endurance_gap == 0 {
+                                        "规则一致".to_owned()
+                                    } else {
+                                        format!("规则未计 {spirit_gap}/{endurance_gap}")
+                                    }
+                                })
+                                .unwrap_or_default();
                             div()
                                 .flex()
                                 .flex_wrap()
@@ -1505,9 +1518,14 @@ impl Render for MonsterHelper {
                                 )
                                 .child(div().flex_1().text_sm().text_color(rgb(0x7b8494)).child(
                                     format!(
-                                        "{} 个可传功首领 · {} 个技能",
+                                        "{} 个可传功首领 · {} 个技能{}",
                                         teach,
-                                        snapshot.levels.len()
+                                        snapshot.levels.len(),
+                                        if rule_note.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(" · {rule_note}")
+                                        }
                                     ),
                                 ))
                         })
