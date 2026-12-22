@@ -15,6 +15,7 @@ declare module 'vue' {
     CustomColumnManageDialog: typeof import('./../src/components/stat/CustomColumnManageDialog.vue')['default']
     EditableValue: typeof import('./../src/components/common/EditableValue.vue')['default']
     ExportDialog: typeof import('./../src/components/setting/ExportDialog.vue')['default']
+    FengyingImport: typeof import('./../src/components/setting/FengyingImport.vue')['default']
     FileSelect: typeof import('./../src/components/common/FileSelect.vue')['default']
     'IAntDesign:inboxOutlined': typeof import('~icons/ant-design/inbox-outlined')['default']
     'IBx:game': typeof import('~icons/bx/game')['default']

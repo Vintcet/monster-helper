@@ -1,15 +1,19 @@
 import {
     bossList,
     levelSpiritEnduranceCoef,
+    MAX_SKILL_LEVEL,
     noSpiritEnduranceSkills,
     noThreeLevelSpiritEnduranceSkills,
+    sameLevelCollectBonus,
+    sameLevelCollectThresholds,
     teachSpritEnduranceRequire,
-    threeLevelSpiritEndurance,
 } from "@/assets/data/game";
 import { useGameStore } from "./game";
-import { chain, countBy, sum } from "lodash";
+import { chain, countBy } from "lodash";
 import { useSettingStore } from "./setting";
 import { setCustomRoleValue } from "@/utils/stat-custom";
+import { defaultRole } from "@/assets/data/role";
+import { getDefaultCanTreat } from "@/utils/role";
 
 interface SpiritAndEnduranceCalcResult {
     spirit: number;
@@ -100,7 +104,7 @@ export const useRoleStore = defineStore("role", {
             let result: SpiritAndEnduranceCalcResult = {
                 spirit: 10000,
                 endurance: 10000,
-                teach: Array.from({ length: 11 }, () => []) as string[][],
+                teach: Array.from({ length: MAX_SKILL_LEVEL + 1 }, () => []) as string[][],
                 threeSkillSpiritEndurance: 0,
                 bossSpiritEndurance: {} as Record<
                     string,
@@ -114,19 +118,20 @@ export const useRoleStore = defineStore("role", {
                 >,
             }; // 精耐初始值
             if (!role.skills?.length) return result;
-            // 1. 三本技能书判断
-            const skillLevelCount = Array.from({ length: threeLevelSpiritEndurance.length }, () => 0);
+            // 1. 新版“重数收集”成就：首次收集 3/10/20 本相同重数的招式
+            // （分档数值官方未公布，sameLevelCollectBonus 里先用三个枫影快照反推的暂定值）
+            const skillLevelCount = Array.from({ length: MAX_SKILL_LEVEL + 1 }, () => 0);
             for (const skill of role.skills) {
                 if (noThreeLevelSpiritEnduranceSkills.has(skill.id)) continue;
                 if (skill.level > skillLevelCount.length - 1) continue; // 超出范围的技能等级
                 skillLevelCount[skill.level] += 1;
             }
-            for (const [level, value] of threeLevelSpiritEndurance.entries()) {
-                // 统计大于等于该等级的所有技能数量
-                const count = sum(skillLevelCount.slice(level));
-                if (count >= 3) {
-                    result.spirit += value;
-                    result.endurance += value;
+            // 「相同重数」按同一等级的技能本数算：取各等级里最多的一档
+            const maxSameLevelCount = Math.max(...skillLevelCount);
+            for (const [index, threshold] of sameLevelCollectThresholds.entries()) {
+                if (maxSameLevelCount >= threshold) {
+                    result.spirit += sameLevelCollectBonus[index];
+                    result.endurance += sameLevelCollectBonus[index];
                 }
             }
             result.threeSkillSpiritEndurance = result.spirit;
@@ -190,6 +195,52 @@ export const useRoleStore = defineStore("role", {
                 }
             }
 
+            return result;
+        },
+        /**
+         * 把从枫影插件 LM#data 读到的快照写入角色列表。
+         * 按枫影的 guid 找已有角色（没有 guid 时按 名字+服务器），重复导入只更新快照字段，
+         * 不动进度、备注、仓库这些本地数据。
+         */
+        importFengyingSnapshots(snapshots: FengyingSnapshot[]) {
+            const result = { created: 0, updated: 0 };
+            for (const snapshot of snapshots) {
+                const id = `fengying-${snapshot.guid}`;
+                let role = this.roles.find(
+                    (r) =>
+                        r.fengyingGuid === snapshot.guid ||
+                        r.id === id ||
+                        (r.name === snapshot.name && r.server === snapshot.server)
+                );
+                if (!role) {
+                    role = {
+                        ...defaultRole,
+                        id,
+                        account: snapshot.region,
+                        server: snapshot.server,
+                        name: snapshot.name,
+                        skills: [],
+                        inventory: [],
+                    };
+                    this.roles.push(role);
+                    result.created += 1;
+                } else {
+                    result.updated += 1;
+                }
+                role.fengyingGuid = snapshot.guid;
+                role.name = snapshot.name;
+                role.server = snapshot.server;
+                if (!role.account) role.account = snapshot.region;
+                role.schoolId = snapshot.force ? (String(snapshot.force) as SchoolIds) : null;
+                role.gender = snapshot.sex === 2 ? "female" : "male";
+                role.skills = Object.entries(snapshot.levels)
+                    .map(([skillId, level]) => ({ id: Number(skillId), level: Number(level) }))
+                    .filter((skill) => skill.level > 0)
+                    .sort((a, b) => a.id - b.id);
+                if (role.canTreat === undefined) role.canTreat = getDefaultCanTreat(role.schoolId);
+                role.snapshotTime = snapshot.time * 1000;
+                role.snapshotSource = "fengying";
+            }
             return result;
         },
         calcSpiritAndEndurance(role: Role) {

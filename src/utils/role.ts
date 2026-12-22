@@ -22,3 +22,14 @@ export const normalizeCanTreat = (role: Pick<Role, "schoolId" | "canTreat">) => 
     if (!canSchoolTreat(role.schoolId)) return false;
     return role.canTreat ?? true;
 };
+
+/** 把快照时间（毫秒）格式化为本地时间，空值显示为空字符串 */
+export const formatSnapshotTime = (value?: number): string => {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    const pad = (number: number) => String(number).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
+        date.getMinutes()
+    )}:${pad(date.getSeconds())}`;
+};

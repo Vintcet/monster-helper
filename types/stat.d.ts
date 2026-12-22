@@ -16,6 +16,7 @@ type BasicKey =
     | "gender"
     | "spirit"
     | "endurance"
+    | "snapshotTime"
     | "role"
     | "teach"
     | "cd"
@@ -48,7 +49,7 @@ interface BasicCdStatSetting extends BaseStatSetting {
 
 interface BasicStatSetting extends BaseStatSetting {
     type: "basic";
-    key: "account" | "server" | "school" | "gender" | "spirit" | "endurance" | "cdRemark" | "remark";
+    key: "account" | "server" | "school" | "gender" | "spirit" | "endurance" | "snapshotTime" | "cdRemark" | "remark";
     label: string;
 }
 
@@ -119,6 +120,7 @@ interface StatTableDataRow {
     gender: string;
     spirit: number;
     endurance: number;
+    snapshotTime: string;
     cd: boolean;
     cdRemark: string;
     remark: string;

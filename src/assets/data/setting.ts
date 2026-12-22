@@ -21,6 +21,12 @@ export const defaultStatColumns = [
     },
     {
         type: "basic",
+        key: "snapshotTime",
+        label: "快照时间",
+        width: 150,
+    },
+    {
+        type: "basic",
         key: "cd",
         label: "进度",
         width: 80,

@@ -23,6 +23,9 @@
                             </template>
                         </n-button>
                     </n-flex>
+                    <n-text v-if="role.snapshotTime" depth="3" style="font-size: 12px">
+                        枫影快照：{{ formatSnapshotTime(role.snapshotTime) }}
+                    </n-text>
                 </div>
                 <div class="m-role-title">
                     <img class="u-school-icon" :src="schoolIconLink(role.schoolId!)" />
@@ -184,6 +187,7 @@ import RoleCreateDialog from "./RoleCreateDialog.vue";
 import { useMessage } from "naive-ui";
 import { useRoleStore } from "../../store/role";
 import { schoolIconLink } from "../../utils/game";
+import { formatSnapshotTime } from "../../utils/role";
 import { cloneDeep } from "lodash";
 import { defaultRole } from "@/assets/data/role";
 import { MonsterSkillBook } from "@/services/game";

@@ -112,6 +112,7 @@ import { useGameStore } from "@/store/game";
 import { useRoleStore } from "@/store/role";
 import { useSettingStore } from "@/store/setting";
 import { getSchoolName, iconLink } from "@/utils/game";
+import { formatSnapshotTime } from "@/utils/role";
 import { sumBy } from "lodash";
 import { DataTableColumns, SelectOption } from "naive-ui";
 import { OnUpdateSorter, TableBaseColumn, TableColumn } from "naive-ui/es/data-table/src/interface";
@@ -669,6 +670,7 @@ const data = computed(() => {
             gender: role.gender,
             spirit,
             endurance,
+            snapshotTime: formatSnapshotTime(role.snapshotTime),
             cd: role.cd || false,
             cdRemark: role.cdRemark || "",
             remark: role.remark || "",

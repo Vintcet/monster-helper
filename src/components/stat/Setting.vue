@@ -141,7 +141,7 @@
                                                 v-model:value="column.minLevel"
                                                 size="small"
                                                 :min="0"
-                                                :max="10"
+                                                :max="MAX_SKILL_LEVEL"
                                             />
                                         </div>
                                     </n-flex>
@@ -301,6 +301,7 @@
 import { useSettingStore } from "@/store/setting";
 import SkillSelect from "../common/SkillSelect.vue";
 import { useGameStore } from "@/store/game";
+import { MAX_SKILL_LEVEL } from "@/assets/data/game";
 import { VueDraggable } from "vue-draggable-plus";
 import { iconLink } from "@/utils/game";
 import type { CSSProperties } from "vue";
@@ -319,6 +320,7 @@ const basicSelects = ref([
     { label: "性别", value: "gender", check: true },
     { label: "精神", value: "spirit", check: true },
     { label: "耐力", value: "endurance", check: true },
+    { label: "快照时间", value: "snapshotTime", check: true },
     { label: "可传功", value: "teach", check: true },
     { label: "进度", value: "cd", check: true },
     { label: "进度备注", value: "cdRemark", check: true },

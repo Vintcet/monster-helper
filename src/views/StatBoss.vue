@@ -39,7 +39,7 @@
                             v-model:value="settingStore.statBoss.collectLevel"
                             size="small"
                             :min="0"
-                            :max="10"
+                            :max="MAX_SKILL_LEVEL"
                             :step="1"
                             :style="{ width: '100px' }"
                         ></n-input-number>
@@ -89,7 +89,7 @@
                 </n-flex>
             </n-popover>
             <n-input v-model:value="searchValue" placeholder="筛选BOSS、角色、技能"></n-input>
-            <n-text class="shrink-0">三本同等级技能收集提供精耐：{{ threeSkillSummary }}</n-text>
+            <n-text class="shrink-0">重数收集提供精耐：{{ threeSkillSummary }}</n-text>
             <n-spin v-if="isLoadingWeeklyMap" size="small" />
         </n-flex>
         <div class="m-boss-list__wrapper">
@@ -173,6 +173,7 @@
 import {
     addonSkillMap,
     bossList,
+    MAX_SKILL_LEVEL,
     noSpiritEnduranceSkills,
     noThreeLevelSpiritEnduranceSkills,
     skillLevelLabel,
@@ -491,7 +492,7 @@ function addDutyRecord(result: Map<string, DutyInfo>, boss: string, record: Duty
 
 function getNextCollectText(row: RoleBossRow, boss: string) {
     if (boss === "恶战") return "收集进度：恶战技能";
-    if (row.collectLevel > 10) return "收集进度：已满";
+    if (row.collectLevel > MAX_SKILL_LEVEL) return "收集进度：已满";
     const missingCount = Math.max(row.collectTotal - row.collectCount, 0);
     const nextLevel = skillLevelLabel[row.collectLevel] || "下一重";
     if (missingCount === 0) return `收集进度：${nextLevel} 已达成`;

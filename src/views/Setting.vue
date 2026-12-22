@@ -31,6 +31,7 @@
                     </n-text>
                 </n-popconfirm>
             </n-flex>
+            <fengying-import></fengying-import>
             <n-h6 prefix="bar">别名配置</n-h6>
             <n-alert title="占位" type="info">
                 <n-text>
@@ -64,6 +65,7 @@
 import { useMessage } from "naive-ui";
 import ExportDialog from "@/components/setting/ExportDialog.vue";
 import ImportDialog from "@/components/setting/ImportDialog.vue";
+import FengyingImport from "@/components/setting/FengyingImport.vue";
 import { useSettingStore } from "@/store/setting";
 import { version } from "../../package.json";
 import { useCheckUpdate } from "@/utils/use/update";

@@ -63,6 +63,10 @@ export const useSettingStore = defineStore("setting", {
         map: {
             range: "last50" as "all" | "last50" | "last30",
         },
+        // 枫影百战统计数据的游戏安装目录，空串表示尚未选择
+        fengying: {
+            gameDir: "",
+        },
         planning: {
             mode: "recommend" as "recommend" | "assign",
             sortWeight: 0,

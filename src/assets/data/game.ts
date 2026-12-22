@@ -259,12 +259,37 @@ const _bossList = [
         skillAlias: "罗伊客",
         coef: [0.4, 0.6],
     },
+    // 130 级新赛季新增的首领。线上文章里的 boss-list 还没收录它们，先在本地补上；
+    // 官方暂未公布它们“全收集”时精神/耐力的分配系数，coef 先留空，等数据确认后补。
+    {
+        name: "哈桑",
+        alias: [],
+        skillAlias: "哈桑",
+        coef: null,
+    },
+    {
+        name: "雨卓承",
+        alias: [],
+        skillAlias: "雨卓承",
+        coef: null,
+    },
+    {
+        name: "雨卓承·隐居",
+        alias: [],
+        skillAlias: "雨卓承·隐居",
+        coef: null,
+    },
 ] as const;
 
 export const bossList = computed(() => {
     // 线上数据放在文章里，如果能获取到这些数据就用这些，免得赛季更新还要发版
-    let source = useGameStore().bossList as any as typeof _bossList;
+    let source: any[] = useGameStore().bossList as any[];
     if (!source.length) source = [..._bossList];
+    else {
+        // 线上列表会更新滞后：把本地新补的首领合并进去，否则新赛季的首领会被漏掉
+        const localOnly = _bossList.filter((local) => !source.some((remote: any) => remote.name === local.name));
+        if (localOnly.length) source = [...source, ...localOnly];
+    }
     return source.map((boss) => ({
         ...boss,
         searchKey: getSearchKey(boss.name, ...boss.alias),
@@ -285,13 +310,19 @@ export type BossName = (typeof bossList.value)[number]["name"];
  * boss技能全收集的等级精耐系数
  * 用于计算角色精耐
  */
-export const levelSpiritEnduranceCoef = [0, 800, 800, 800, 800, 800, 1600, 2400, 4000, 6000, 9000] as const;
+export const levelSpiritEnduranceCoef = [0, 80, 80, 80, 80, 80, 160, 240, 400, 600, 900, 1800, 1900, 3600] as const;
 
 /**
- * 收集三本某等级的技能增加的精耐数值
- * 用于计算角色精耐
+ * 新版“重数收集”成就：首次收集 3/10/20 本相同重数的招式时增加精神与耐力上限。
+ * 官方未公布分档数值。先用三个枫影快照反推：按新版重数系数算完首领全收集后，
+ * 三个角色都还差 7200 精神 / 7200 耐力（见 docs/新版精耐反推.md），
+ * 因此暂按合计 7200 记在“3 本”这一档；10 本、20 本两档留空（0），等拿到准确数值再填。
  */
-export const threeLevelSpiritEndurance = [0, 100, 200, 300, 400, 2000, 6000, 8000, 10000, 12000, 14000] as const;
+export const sameLevelCollectThresholds = [3, 10, 20] as const;
+export const sameLevelCollectBonus = [7200, 0, 0] as const;
+
+/** 当前百战赛季的最高招式重数（新版为十三重） */
+export const MAX_SKILL_LEVEL = 13;
 
 /**
  * 不计算精耐的技能列表
