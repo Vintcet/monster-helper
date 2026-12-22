@@ -76,6 +76,31 @@ impl RoleFilter {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoleSort {
+    Default,
+    Spirit,
+    Endurance,
+}
+
+impl RoleSort {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Default => "默认",
+            Self::Spirit => "按精神",
+            Self::Endurance => "按耐力",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Default => Self::Spirit,
+            Self::Spirit => Self::Endurance,
+            Self::Endurance => Self::Default,
+        }
+    }
+}
+
 struct MonsterHelper {
     active_page: Page,
     game_dirs: Vec<PathBuf>,
@@ -92,6 +117,7 @@ struct MonsterHelper {
     api_result: Option<ApiResult>,
     selected_role_key: Option<String>,
     role_filter: RoleFilter,
+    role_sort: RoleSort,
 }
 
 struct ApiResult {
@@ -736,11 +762,27 @@ fn status_text(directories: usize, snapshots: usize, errors: &[String]) -> Share
 
 impl Render for MonsterHelper {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut visible_roles = self
+            .snapshots
+            .iter()
+            .enumerate()
+            .filter(|(_, snapshot)| self.role_filter.matches(snapshot))
+            .collect::<Vec<_>>();
+        match self.role_sort {
+            RoleSort::Default => {}
+            RoleSort::Spirit => visible_roles.sort_by(|a, b| {
+                b.1.spirit
+                    .cmp(&a.1.spirit)
+                    .then_with(|| a.1.name.cmp(&b.1.name))
+            }),
+            RoleSort::Endurance => visible_roles.sort_by(|a, b| {
+                b.1.endurance
+                    .cmp(&a.1.endurance)
+                    .then_with(|| a.1.name.cmp(&b.1.name))
+            }),
+        }
         let mut grouped = BTreeMap::<String, Vec<(usize, &FengyingSnapshot)>>::new();
-        for (index, snapshot) in self.snapshots.iter().enumerate() {
-            if !self.role_filter.matches(snapshot) {
-                continue;
-            }
+        for (index, snapshot) in visible_roles {
             grouped
                 .entry(if !snapshot.account.is_empty() {
                     snapshot.account.clone()
@@ -1029,6 +1071,21 @@ impl Render for MonsterHelper {
                                     .child(format!("筛选：{}", self.role_filter.label()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.role_filter = this.role_filter.next();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("role-sort")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0xf3f4f6))
+                                    .text_color(rgb(0x5f6877))
+                                    .cursor_pointer()
+                                    .child(format!("排序：{}", self.role_sort.label()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.role_sort = this.role_sort.next();
                                         cx.notify();
                                     })),
                             )
@@ -2085,6 +2142,7 @@ fn main() {
             api_result: None,
             selected_role_key: None,
             role_filter: RoleFilter::All,
+            role_sort: RoleSort::Default,
         };
         let bounds = Bounds::centered(None, size(px(900.0), px(640.0)), cx);
         cx.open_window(
